@@ -2,6 +2,9 @@
 
 require 'fluent/plugin/parser_cef'
 require 'fluent/test'
+# fluent/test loads test-unit, whose at_exit autorunner would otherwise try
+# to parse RSpec's command-line options (e.g. --pattern) and fail the run.
+Test::Unit::AutoRunner.need_auto_run = false if defined?(Test::Unit::AutoRunner)
 require 'fluent/test/driver/parser'
 
 RSpec.describe Fluent::Plugin::CommonEventFormatParser do
