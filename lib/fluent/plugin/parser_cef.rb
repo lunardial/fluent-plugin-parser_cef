@@ -17,10 +17,24 @@ module Fluent
       config_param :cef_keyfilename, :string, :default => 'config/cef_version_0_keys.yaml'
       config_param :output_raw_field, :bool, :default => false
       config_param :cef_additional_keys, :array, :value_type => :string, :default => []
+      config_param :cef_unescape, :bool, :default => false
+
+      CEF_HEADER_FIELDS = %w[
+        cef_device_vendor cef_device_product cef_device_version
+        cef_device_event_class_id cef_name cef_severity
+      ].freeze
 
       def configure(conf)
         super
-        @key_value_format_regexp = /([^\s=]+)=(.*?)(?:(?=[^\s=]+=)|\z)/
+        @key_value_format_regexp =
+          if @cef_unescape
+            # Keys cannot contain backslashes, and escape sequences (\\, \=)
+            # are consumed as a unit, so an escaped "=" never starts a key. A
+            # lone backslash at the very end is kept as part of the value.
+            /([^\s=\\]+)=((?:\\.|[^\\]|\\\z)*?)(?:(?=[^\s=\\]+=)|\z)/m
+          else
+            /([^\s=]+)=(.*?)(?:(?=[^\s=]+=)|\z)/
+          end
         @valid_format_regexps = create_valid_format_regexps
         @utc_offset = get_utc_offset(@log_utc_offset)
         begin
@@ -79,6 +93,11 @@ module Fluent
           record_cef_extension = parse_cef_extension(text_cef_extension)
           record.merge!(record_cef_extension)
         end
+        if @cef_unescape
+          CEF_HEADER_FIELDS.each do |key|
+            record[key] = unescape_cef_header(record[key]) if record.key?(key)
+          end
+        end
         record["raw"] = replaced_text if @output_raw_field
         yield time, record
         return
@@ -122,14 +141,16 @@ module Fluent
               (?<syslog_msgid>\S+)\s
               (?<syslog_structured_data>-|(?:\[(?:[^\]\\]|\\.)*\])+)\s
             /x
+          # With cef_unescape, "\|" and "\\" inside a header field do not end it.
+          field = @cef_unescape ? /(?:\\.|[^|\\])*/ : /[^|]*/
           cef_header = /
             CEF:(?<cef_version>#{@cef_version})\|
-            (?<cef_device_vendor>[^|]*)\|
-            (?<cef_device_product>[^|]*)\|
-            (?<cef_device_version>[^|]*)\|
-            (?<cef_device_event_class_id>[^|]*)\|
-            (?<cef_name>[^|]*)\|
-            (?<cef_severity>[^|]*)
+            (?<cef_device_vendor>#{field})\|
+            (?<cef_device_product>#{field})\|
+            (?<cef_device_version>#{field})\|
+            (?<cef_device_event_class_id>#{field})\|
+            (?<cef_name>#{field})\|
+            (?<cef_severity>#{field})
           /x
           [rfc3164_header, rfc5424_header, nil].map do |syslog_header|
             Regexp.new(/
@@ -164,10 +185,31 @@ module Fluent
       end
 
       def parse_cef_extension(text)
-        if @parse_strict_mode == true
-          return parse_cef_extension_with_strict_mode(text)
-        else
-          return parse_cef_extension_without_strict_mode(text)
+        record =
+          if @parse_strict_mode == true
+            parse_cef_extension_with_strict_mode(text)
+          else
+            parse_cef_extension_without_strict_mode(text)
+          end
+        record.transform_values! { |value| unescape_cef_extension(value) } if @cef_unescape
+        record
+      end
+
+      # CEF header fields escape "|" and "\" with a backslash.
+      def unescape_cef_header(value)
+        value.gsub(/\\([|\\])/, '\\1')
+      end
+
+      # CEF extension values escape "=" and "\" with a backslash and encode
+      # line breaks as \n or \r. An escaped "|" is accepted as well. Other
+      # backslash sequences are kept as they are.
+      def unescape_cef_extension(value)
+        value.gsub(/\\([=\\|nr])/) do
+          case $1
+          when "n" then "\n"
+          when "r" then "\r"
+          else $1
+          end
         end
       end
 

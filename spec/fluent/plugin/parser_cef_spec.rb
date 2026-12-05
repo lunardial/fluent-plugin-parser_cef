@@ -536,5 +536,78 @@ RSpec.describe Fluent::Plugin::CommonEventFormatParser do
         )
       end
     end
+
+    context "CEF escape sequences" do
+      def parse_cef(text, conf = "")
+        parsed = nil
+        create_driver(conf).instance.parse(text) { |_time, record| parsed = record }
+        parsed
+      end
+
+      let (:header_text) { 'CEF:0|Vend\|or|Prod\\\\uct|1.0|ID|Name|5|src=192.0.2.1' }
+      let (:extension_text) { 'CEF:0|V|P|1|1|N|1|msg=a\=b c=d cs1=C:\\\\temp\\\\x cs2=line1\nline2\rend src=192.0.2.1' }
+
+      context "with cef_unescape false (default)" do
+        it "keeps the 1.1.0 behaviour for escaped pipes in the header" do
+          record = parse_cef(header_text)
+          expect(record["cef_device_vendor"]).to eq 'Vend\\'
+          expect(record["cef_device_product"]).to eq 'or'
+        end
+
+        it "keeps escape sequences in extension values" do
+          record = parse_cef(extension_text)
+          expect(record["msg"]).to eq 'a\=b c=d'
+          expect(record["cs1"]).to eq 'C:\\\\temp\\\\x'
+          expect(record["cs2"]).to eq 'line1\nline2\rend'
+        end
+      end
+
+      context "with cef_unescape true" do
+        it "does not split header fields on escaped pipes and unescapes them" do
+          record = parse_cef(header_text, %[cef_unescape true])
+          expect(record).to include(
+            "cef_device_vendor" => "Vend|or",
+            "cef_device_product" => 'Prod\\uct',
+            "cef_device_version" => "1.0",
+            "cef_device_event_class_id" => "ID",
+            "cef_name" => "Name",
+            "cef_severity" => "5",
+            "src" => "192.0.2.1",
+          )
+        end
+
+        it "unescapes extension values in strict mode" do
+          record = parse_cef(extension_text, %[cef_unescape true])
+          expect(record.reject { |key, _| key.start_with?("cef_") }).to eq(
+            "msg" => "a=b c=d",
+            "cs1" => 'C:\\temp\\x',
+            "cs2" => "line1\nline2\rend",
+            "src" => "192.0.2.1",
+          )
+        end
+
+        it "does not treat an escaped equals sign as a key separator without strict mode" do
+          record = parse_cef(extension_text, %[cef_unescape true\nparse_strict_mode false])
+          expect(record.reject { |key, _| key.start_with?("cef_") }).to eq(
+            "msg" => "a=b",
+            "c" => "d",
+            "cs1" => 'C:\\temp\\x',
+            "cs2" => "line1\nline2\rend",
+            "src" => "192.0.2.1",
+          )
+        end
+
+        it "unescapes values that absorbed unknown keys in strict mode" do
+          record = parse_cef('CEF:0|V|P|1|1|N|1|src=192.0.2.1 vendorKey=a\=b act=x', %[cef_unescape true])
+          expect(record["src"]).to eq "192.0.2.1 vendorKey=a=b"
+          expect(record["act"]).to eq "x"
+        end
+
+        it "keeps a trailing backslash and unknown escape sequences" do
+          record = parse_cef('CEF:0|V|P|1|1|N|1|msg=keep\t end\\', %[cef_unescape true])
+          expect(record["msg"]).to eq 'keep\t end\\'
+        end
+      end
+    end
   end
 end
