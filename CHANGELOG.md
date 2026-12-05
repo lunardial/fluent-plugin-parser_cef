@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.2.0 - 2026-12-05
+
+### Added
+
+- `cef_unescape` option to handle CEF escape sequences: escaped `|` in
+  header fields and escaped `=` in extension values no longer act as
+  separators, and `\|` `\\` (header) and `\=` `\\` `\|` `\n` `\r`
+  (extension) are unescaped. Defaults to `false`, which keeps the 1.1.0
+  output (#14).
+
+### Removed
+
+- The outdated `.rubocop.yml`, which current RuboCop rejects and which was
+  shipped in the gem (#15).
+
 ## 1.1.0 - 2026-12-05
 
 ### Added
