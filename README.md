@@ -130,6 +130,7 @@ The `<PRI>`, RFC 5424 and header-less formats are supported from 1.1.0.
 | `cef_keyfilename`         | string  | `config/cef_version_0_keys.yaml`              | YAML file with the known CEF keys used in strict mode. Relative paths are resolved from the plugin directory. |
 | `output_raw_field`        | bool    | `false`                                       | Also add the original line as `raw` when parsing succeeds. |
 | `cef_additional_keys`     | array   | `[]`                                          | Extra keys treated as known keys in strict mode, e.g. `cef_additional_keys vendorKey1,vendorKey2`. (1.1.0+) |
+| `cef_unescape`            | bool    | `false`                                       | Handle CEF escape sequences. See below. (1.2.0+) |
 
 ### Strict mode
 
@@ -149,6 +150,25 @@ Networks PAN-OS keys. In strict mode, other vendor-specific keys are appended
 to the previous value (a key at the start of the extension still becomes a
 field). Add them with `cef_additional_keys`, use your own key file, or set
 `parse_strict_mode false`.
+
+### Escape sequences
+
+CEF escapes `|` and `\` in header fields, and `=` and `\` in extension
+values, with a backslash, and encodes line breaks in extension values as `\n`
+and `\r`. With `cef_unescape true`:
+
+- an escaped `\|` does not end a header field, and an escaped `\=` does not
+  start a new key;
+- `\|` and `\\` in header fields, and `\=`, `\\`, `\|`, `\n` and `\r` in
+  extension values, are unescaped. Other backslash sequences are kept.
+
+For example, `CEF:0|Vend\|or|...|msg=a\=b cs1=C:\\temp` gives
+`cef_device_vendor` = `Vend|or`, `msg` = `a=b` and `cs1` = `C:\temp`.
+
+The default is `false`, which keeps the behaviour of 1.1.0 and earlier: escape
+sequences are left in the values, and an escaped `|` or `=` can split fields
+incorrectly. Enable it for new setups; the default may change in a future
+major version.
 
 ## Development
 
