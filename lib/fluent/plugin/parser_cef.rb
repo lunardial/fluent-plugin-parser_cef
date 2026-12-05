@@ -16,11 +16,12 @@ module Fluent
       config_param :parse_strict_mode, :bool, :default => true
       config_param :cef_keyfilename, :string, :default => 'config/cef_version_0_keys.yaml'
       config_param :output_raw_field, :bool, :default => false
+      config_param :cef_additional_keys, :array, :value_type => :string, :default => []
 
       def configure(conf)
         super
         @key_value_format_regexp = /([^\s=]+)=(.*?)(?:(?=[^\s=]+=)|\z)/
-        @valid_format_regexp = create_valid_format_regexp
+        @valid_format_regexps = create_valid_format_regexps
         @utc_offset = get_utc_offset(@log_utc_offset)
         begin
           if @parse_strict_mode
@@ -31,6 +32,7 @@ module Fluent
             end
             @keys_array = []
             yaml_fieldinfo.each {|_key, value| @keys_array.concat(value) }
+            @keys_array.concat(@cef_additional_keys)
             $log.info "running with strict mode, #{@keys_array.length} keys are valid."
           else
             $log.info "running without strict mode"
@@ -50,14 +52,23 @@ module Fluent
         text.force_encoding("utf-8")
         replaced_text = text.scrub('?')
         record = {}
-        record_overview = @valid_format_regexp.match(replaced_text)
+        record_overview = nil
+        @valid_format_regexps.each do |regexp|
+          record_overview = regexp.match(replaced_text)
+          break unless record_overview.nil?
+        end
         if record_overview.nil?
           yield Engine.now, { "raw" => replaced_text }
           return
         end
-        time = get_unixtime_with_utc_offset(record_overview["syslog_timestamp"], @utc_offset)
+        timestamp = record_overview.names.include?("syslog_timestamp") ? record_overview["syslog_timestamp"] : nil
+        time = get_unixtime_with_utc_offset(timestamp, @utc_offset)
         begin
-          record_overview.names.each {|key| record[key] = record_overview[key] }
+          # Optional parts that are absent (e.g. <PRI> or the syslog header)
+          # are not added to the record.
+          record_overview.names.each do |key|
+            record[key] = record_overview[key] unless record_overview[key].nil?
+          end
           text_cef_extension = record_overview["cef_extension"]
           record.delete("cef_extension")
         rescue
@@ -88,13 +99,28 @@ module Fluent
         return utc_offset
       end
 
-      def create_valid_format_regexp()
+      # Formats are tried in this order:
+      #   1. traditional (RFC 3164 style) syslog header
+      #   2. RFC 5424 syslog header
+      #   3. no syslog header (the line starts with "CEF:")
+      # Each may be preceded by a syslog <PRI> value.
+      def create_valid_format_regexps()
         case @log_format
         when "syslog"
-          syslog_header = /
+          syslog_pri = /(?:<(?<syslog_pri>\d{1,3})>)?/
+          rfc3164_header = /
               (?<syslog_timestamp>#{@syslog_timestamp_format})\s
               (?<syslog_hostname>\S+)\s
               (?<syslog_tag>\S*)\s*
+            /x
+          rfc5424_header = /
+              (?<syslog_version>[1-9]\d{0,2})\s
+              (?<syslog_timestamp>\S+)\s
+              (?<syslog_hostname>\S+)\s
+              (?<syslog_tag>\S+)\s
+              (?<syslog_procid>\S+)\s
+              (?<syslog_msgid>\S+)\s
+              (?<syslog_structured_data>-|(?:\[(?:[^\]\\]|\\.)*\])+)\s
             /x
           cef_header = /
             CEF:(?<cef_version>#{@cef_version})\|
@@ -105,24 +131,28 @@ module Fluent
             (?<cef_name>[^|]*)\|
             (?<cef_severity>[^|]*)
           /x
-          valid_format_regexp = /
-              \A
-                #{syslog_header}
-                (?:\u{feff})?
-                #{cef_header}\|
-                (?<cef_extension>.*)
-              \z
-            /x
+          [rfc3164_header, rfc5424_header, nil].map do |syslog_header|
+            Regexp.new(/
+                \A
+                  #{syslog_pri}
+                  #{syslog_header}
+                  (?:\u{feff})?
+                  #{cef_header}\|
+                  (?<cef_extension>.*)
+                \z
+              /x)
+          end
         else
           raise Fluent::ConfigError, "#{@log_format} is unknown format"
         end
-        return Regexp.new(valid_format_regexp)
       end
 
       def get_unixtime_with_utc_offset(timestamp, utc_offset)
+        # No syslog header, or the RFC 5424 NILVALUE
+        return Engine.now if timestamp.nil? || timestamp == "-"
         unixtime = nil
         begin
-          if timestamp =~ /[-+]\d{2}:?\d{2}\z/
+          if timestamp =~ /(?:Z|[-+]\d{2}:?\d{2})\z/
             unixtime = Time.parse(timestamp).to_i
           else
             unixtime = Time.parse("#{timestamp} #{utc_offset}").to_i
@@ -146,7 +176,9 @@ module Fluent
         begin
           last_valid_key_name = nil
           text.scan(@key_value_format_regexp) do |key, value|
-            if @keys_array.include?(key)
+            # A key that is not in the key list is treated as part of the
+            # previous value, unless no known key has been seen yet.
+            if @keys_array.include?(key) || last_valid_key_name.nil?
               record[key] = value
               record[last_valid_key_name].rstrip! unless last_valid_key_name.nil?
               last_valid_key_name = key
