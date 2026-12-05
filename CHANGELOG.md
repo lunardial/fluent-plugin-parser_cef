@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.1.0 - 2026-12-05
+
+### Added
+
+- Lines with a syslog `<PRI>` value (added as `syslog_pri`), an RFC 5424
+  header (adds `syslog_version`, `syslog_procid`, `syslog_msgid` and
+  `syslog_structured_data`; APP-NAME goes to `syslog_tag`) or no syslog
+  header (starting with `CEF:`) are now parsed instead of being emitted
+  as `raw` (#3, #8, #12; based on #4).
+- Palo Alto Networks PAN-OS keys in the default key file (#6, #12).
+- `cef_additional_keys` option to add known keys for strict mode (#12).
+
+### Fixed
+
+- Strict mode: when the first extension key was not a known key, the
+  whole extension was dropped. Such a key now becomes a field (#12).
+- Timestamps ending in `Z` are read as UTC (#12).
+
 ## 1.0.1 - 2026-12-05
 
 ### Fixed
