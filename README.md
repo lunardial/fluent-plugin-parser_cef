@@ -99,20 +99,24 @@ Record (event time: `2026-12-05 10:00:00 +09:00` with `log_utc_offset +09:00`):
 }
 ```
 
-The syslog timestamp becomes the event time. Lines that do not match the
-expected format are emitted as `{"raw": "<the original line>"}`.
+Lines that do not match any supported format are emitted as
+`{"raw": "<the original line>"}`.
 
-### Supported input format
+### Supported input formats
 
-Each line must start with a traditional (RFC 3164 style) syslog header —
-timestamp, hostname and an optional tag — followed by the CEF message:
+Each line may start with a syslog `<PRI>` value (added as `syslog_pri`),
+followed by one of:
 
-```text
-<timestamp> <hostname> [<tag>] CEF:0|Vendor|Product|Version|SignatureID|Name|Severity|Extension
-```
+| Header | Example | Added fields |
+|--------|---------|--------------|
+| Traditional (RFC 3164 style) | `Dec  5 10:00:00 fw01 tag CEF:0\|...` | `syslog_timestamp`, `syslog_hostname`, `syslog_tag` |
+| RFC 5424 | `1 2026-12-05T10:00:00+09:00 fw01 app 1234 ID47 - CEF:0\|...` | `syslog_version`, `syslog_timestamp`, `syslog_hostname`, `syslog_tag` (APP-NAME), `syslog_procid`, `syslog_msgid`, `syslog_structured_data` |
+| None | `CEF:0\|...` | - |
 
-A leading `<PRI>` value, RFC 5424 headers and CEF messages without a syslog
-header are not supported yet and are emitted as `raw`.
+The syslog timestamp becomes the event time. Without one (no header, or the
+RFC 5424 `-` NILVALUE) the current time is used.
+
+The `<PRI>`, RFC 5424 and header-less formats are supported from 1.1.0.
 
 ## Parameters
 
@@ -120,11 +124,12 @@ header are not supported yet and are emitted as `raw`.
 |---------------------------|---------|-----------------------------------------------|-------------|
 | `log_format`              | string  | `syslog`                                      | Input format. Only `syslog` is supported. |
 | `log_utc_offset`          | string  | `nil`                                         | UTC offset (e.g. `+09:00`) used when the timestamp has no time zone. When unset or invalid, the system time zone is used. Ignored for timestamps that include a time zone. |
-| `syslog_timestamp_format` | string  | `\w{3}\s+\d{1,2}\s\d{2}:\d{2}:\d{2}`          | Regular expression that matches the syslog timestamp. The default matches `Dec  5 10:00:00`. |
+| `syslog_timestamp_format` | string  | `\w{3}\s+\d{1,2}\s\d{2}:\d{2}:\d{2}`          | Regular expression that matches the timestamp of the traditional syslog header. The default matches `Dec  5 10:00:00`. |
 | `cef_version`             | integer | `0`                                           | CEF version in the `CEF:<version>` header. |
 | `parse_strict_mode`       | bool    | `true`                                        | Only treat known CEF keys as keys. See below. |
 | `cef_keyfilename`         | string  | `config/cef_version_0_keys.yaml`              | YAML file with the known CEF keys used in strict mode. Relative paths are resolved from the plugin directory. |
 | `output_raw_field`        | bool    | `false`                                       | Also add the original line as `raw` when parsing succeeds. |
+| `cef_additional_keys`     | array   | `[]`                                          | Extra keys treated as known keys in strict mode, e.g. `cef_additional_keys vendorKey1,vendorKey2`. (1.1.0+) |
 
 ### Strict mode
 
@@ -139,9 +144,11 @@ cs1=test cs2=foo hoge=fuga cs3=bar
 starts a new field, so `cs2` becomes `foo` and an extra `hoge` field with
 `fuga` is added.
 
-In strict mode, vendor-specific keys that are not in the key file are appended
-to the previous value. Use your own key file, or `parse_strict_mode false`, if
-your devices send such keys.
+The default key file contains the ArcSight dictionary and the Palo Alto
+Networks PAN-OS keys. In strict mode, other vendor-specific keys are appended
+to the previous value (a key at the start of the extension still becomes a
+field). Add them with `cef_additional_keys`, use your own key file, or set
+`parse_strict_mode false`.
 
 ## Development
 
