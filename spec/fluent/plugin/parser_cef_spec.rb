@@ -497,5 +497,44 @@ RSpec.describe Fluent::Plugin::CommonEventFormatParser do
           "src" => "192.0.2.1", "vendorKey" => "1", "otherKey" => "a b", "act" => "blocked")
       end
     end
+
+    context "Palo Alto Networks keys" do
+      let (:config) {%[
+        log_utc_offset  +09:00
+      ]}
+
+      def parse_paloalto(text)
+        parsed = nil
+        create_driver(config).instance.parse(text) { |time, record| parsed = [time, record] }
+        parsed
+      end
+
+      it "parses a PAN-OS log with an empty extension" do
+        time, record = parse_paloalto("Jan 1 00:00:00 Paloalto - CEF:0|Palo Alto Networks|PAN-OS|10.1.8|TRAFFIC|end|0|")
+        expect(time).to eq Time.parse("Jan 1 00:00:00 +09:00").to_i
+        expect(record).to eq({
+          "syslog_timestamp" => "Jan 1 00:00:00",
+          "syslog_hostname" => "Paloalto",
+          "syslog_tag" => "-",
+          "cef_version" => "0",
+          "cef_device_vendor" => "Palo Alto Networks",
+          "cef_device_product" => "PAN-OS",
+          "cef_device_version" => "10.1.8",
+          "cef_device_event_class_id" => "TRAFFIC",
+          "cef_name" => "end",
+          "cef_severity" => "0",
+        })
+      end
+
+      it "splits PAN-OS specific keys in strict mode" do
+        time, record = parse_paloalto("Jan 1 00:00:00 Paloalto - CEF:0|Palo Alto Networks|PAN-OS|10.1.7|TRAFFIC|start|0|deviceExternalId=000000000000001 PanOSPacketsReceived=0 PanOSPacketsSent=1")
+        expect(time).to eq Time.parse("Jan 1 00:00:00 +09:00").to_i
+        expect(record).to include(
+          "deviceExternalId" => "000000000000001",
+          "PanOSPacketsReceived" => "0",
+          "PanOSPacketsSent" => "1",
+        )
+      end
+    end
   end
 end
